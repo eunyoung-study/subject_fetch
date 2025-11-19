@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>서울시 공공자전거 실시간 대여정보</title>
+    <style>
+      #map {
+        width: 100%;
+        height: 400px;
+        margin-top: 2rem;
+        border: 1px solid #ccc;
+      }
+      body {
+        font-family: sans-serif;
+        padding: 2rem;
+      }
+      select,
+      button {
+        font-size: 1rem;
+        padding: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>서울시 공공자전거 실시간 대여정보</h2>
+    <div>
+      <button onclick="loadBikeData()">대여소 조회</button>
+    </div>
+
+    <div id="map"></div>
+
+    <script
+      type="text/javascript"
+      src="//dapi.kakao.com/v2/maps/sdk.js?appkey=b184fc174507778479b05c95e3f1c3dc&libraries=services"
+    ></script>
+
+    <script>
+      let map;
+      let markers = [];
+      let currentMarker = null;
+
+      // 공공자전거 OPEN API KEY
+      const serviceKey = "4756507a6f6b617433326950737a55";
+
+      // 현재 위치 가져오는 함수
+      function getCurrentPositionPromise() {
+        return new Promise((resolve, reject) => {
+          if (!navigator.geolocation) {
+            reject("GPS 미지원");
+          }
+          navigator.geolocation.getCurrentPosition(resolve, reject);
+        });
+      }
+
+      // 현재 위치 이동 함수
+      function moveToCurrentLocation(callback) {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            function (pos) {
+              const lat = pos.coords.latitude;
+              const lng = pos.coords.longitude;
+
+              const posLatLng = new kakao.maps.LatLng(lat, lng);
+              map.setCenter(posLatLng);
+
+              if (currentMarker) currentMarker.setMap(null);
+
+              const myLocationImage = new kakao.maps.MarkerImage(
+                "https://e7.pngegg.com/pngimages/363/769/png-clipart-location-icon-landmark-map-thumbnail.png",
+                new kakao.maps.Size(32, 32),
+                {
+                  offset: new kakao.maps.Point(27, 69),
+                }
+              );
+
+              currentMarker = new kakao.maps.Marker({
+                map: map,
+                position: posLatLng,
+                title: "현재 위치",
+                image: myLocationImage,
+              });
+
+              const infowindow = new kakao.maps.InfoWindow({
+                content: `
+                <div style="padding:5px;font-size:13px;">
+                    <strong>현재 위치</strong><br>
+                </div>
+              `,
+              });
+
+              kakao.maps.event.addListener(currentMarker, "mouseover", () =>
+                infowindow.open(map, currentMarker)
+              );
+              kakao.maps.event.addListener(currentMarker, "mouseout", () =>
+                infowindow.close()
+              );
+
+              if (callback) callback(); // 위치 이동 후 데이터 조회 실행
+            },
+            (err) => {
+              alert("현재 위치를 가져올 수 없습니다.");
+              console.error(err);
+              if (callback) callback();
+            }
+          );
+        } else {
+          alert("브라우저가 위치 정보를 지원하지 않습니다.");
+          if (callback) callback();
+        }
+      }
+
+      // 마커 추가
+      function addMarker(lat, lng, color, info) {
+        const content = `
+          <div style="
+            background:${color};
+            width:20px; height:20px;
+            border-radius:50%;
+            border:2px solid white;
+            text-align:center;
+          " title="${info.stationName}"></div>
+        `;
+
+        const marker = new kakao.maps.Marker({
+          map: map,
+          position: new kakao.maps.LatLng(lat, lng),
+          content: content,
+        });
+        markers.push(marker);
+
+        const infowindow = new kakao.maps.InfoWindow({
+          content: `
+            <div style="padding:5px;font-size:13px;">
+                <strong>${info.stationName}</strong><br>
+                자전거: ${info.parkingBikeTotCnt}대
+            </div>
+          `,
+        });
+
+        kakao.maps.event.addListener(marker, "mouseover", () =>
+          infowindow.open(map, marker)
+        );
+        kakao.maps.event.addListener(marker, "mouseout", () =>
+          infowindow.close()
+        );
+      }
+
+      // 대여소 데이터 불러오기
+      function loadBikeData() {
+        // 현재 위치로 지도 중심 먼저 이동한 뒤 데이터 표시
+        const urls = [
+          `http://openapi.seoul.go.kr:8088/${serviceKey}/json/bikeList/1/1000/`,
+          `http://openapi.seoul.go.kr:8088/${serviceKey}/json/bikeList/1001/2000/`,
+          `http://openapi.seoul.go.kr:8088/${serviceKey}/json/bikeList/2001/3000/`,
+        ];
+
+        // 현재 지도 중심 가져오기
+        const center = map.getCenter();
+        const bounds = map.getBounds(); // 현재 지도 화면 영역
+
+        Promise.all(urls.map((url) => fetch(url).then((res) => res.json())))
+          .then((dataList) => {
+            // 기존 마커 제거
+            markers.forEach((m) => m.setMap(null));
+            markers = [];
+
+            // 모든 데이터 합치기
+            const allRows = dataList.flatMap(
+              (data) => data.rentBikeStatus.row || []
+            );
+
+            allRows.forEach((item) => {
+              const lat = parseFloat(item.stationLatitude);
+              const lng = parseFloat(item.stationLongitude);
+              const pos = new kakao.maps.LatLng(lat, lng);
+
+              // 현재 지도 화면(bounds) 안에 있는 경우만 표시
+              if (bounds.contain(pos)) {
+                addMarker(lat, lng, "blue", item);
+              }
+            });
+          })
+          .catch((err) => {
+            console.error("API 오류:", err);
+            alert("대여소 정보를 가져오는 중 문제가 발생했습니다.");
+          });
+      }
+
+      // 지도 생성
+      window.onload = function () {
+        kakao.maps.load(() => {
+          map = new kakao.maps.Map(document.getElementById("map"), {
+            center: new kakao.maps.LatLng(37.5665, 126.978),
+            level: 6,
+          });
+
+          moveToCurrentLocation(() => {
+            loadBikeData();
+          }); // 페이지 로드 시 자동 현재 위치 이동
+        });
+      };
+    </script>
+  </body>
+</html>
